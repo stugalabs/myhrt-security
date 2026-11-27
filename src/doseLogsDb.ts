@@ -398,3 +398,24 @@ export async function dbDeleteAllDoseLogs(): Promise<void> {
     _cache = new Map();
   });
 }
+
+/**
+ * A confirmed full restore (local backup, file import): every row replaced by
+ * `logs` in ONE transaction, so a failed insert leaves the previous history in
+ * place rather than an empty table. The separate delete-then-append it replaces
+ * (audit, 2026-11-22) committed the delete before the insert ran, so a file with
+ * two rows sharing an id passed the preview, emptied the table, then threw.
+ * Bypasses dbReplaceAllDoseLogs()'s circuit breaker on purpose: a user-confirmed
+ * restore is the one case where replacing everything is the intent.
+ */
+export async function dbRestoreAllDoseLogs(logs: DoseLog[]): Promise<void> {
+  await _withDbLock(async () => {
+    const db = await _getDb();
+    const key = await _getKey();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync("DELETE FROM dose_logs");
+      if (logs.length > 0) await _insertRows(db, key, logs);
+    });
+    _cache = new Map(logs.map((l) => [l.id, l]));
+  });
+}

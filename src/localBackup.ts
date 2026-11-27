@@ -20,16 +20,17 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 // and aesGcm.web.ts (@noble pure-JS) on web, same wire format either way, and
 // the same format previously produced inline here, so old backups stay readable.
 import { encryptGcm, decryptGcm } from "./aesGcm";
-import { getDoseLogsEncryptionKey, dbDeleteAllDoseLogs } from "./doseLogsDb";
+import { getDoseLogsEncryptionKey, dbRestoreAllDoseLogs } from "./doseLogsDb";
 import { loadAllUserData } from "../services/export/exportJson";
 import type { DomainData } from "../services/export/exportTypes";
+import { TRANSFERABLE_PREFERENCE_KEYS } from "../services/export/transferablePreferences";
 import {
-  appendDoseLogs,
   saveMedications,
   saveSymptomLogs,
   saveBloodTestLogs,
   saveBleedingLogs,
   saveReminderSettings,
+  getReminderSettings,
   saveUnitPreferences,
   saveCustomTrackingItems,
   saveCustomBloodMarkers,
@@ -221,33 +222,78 @@ export async function peekLocalBackup(filename: string): Promise<{ createdAt: st
   };
 }
 
-/**
- * Restores all health data from a local backup file, overwriting whatever is
- * currently stored. This is destructive and must only be called after explicit
- * user confirmation (e.g. a Settings button with a confirmation dialog).
- *
- * Dose logs go through dbDeleteAllDoseLogs() + appendDoseLogs(), an explicit
- * clear-then-insert, rather than the SQLite "replace all" path, since that
- * path's circuit breaker (see doseLogsDb.ts) is designed to refuse exactly
- * this kind of full-history overwrite when it isn't clearly intentional.
- */
-export async function restoreFromLocalBackup(filename: string): Promise<{ doseLogCount: number }> {
-  const parsed = await _loadBackupFile(filename);
-  const data = parsed.data;
+// reminder_settings also holds the switches that keep medication names off the
+// home-screen widget and out of notifications. A snapshot replaces the reminders,
+// but it must not switch that protection OFF on this phone: a file from a phone
+// that never opened those settings carries none, and the widget would be redrawn
+// with real names (audit, 2026-11-22). A switch that is on in either place stays
+// on; where this phone's to-do look is on, its own label and title stay with it.
+const PRIVACY_SWITCHES = [
+  "notificationPrivacy",
+  "bloodTestNotificationPrivacy",
+  "widgetPrivacy",
+  "widgetHideMethod",
+  "widgetHideProgress",
+  "widgetNamesOnly",
+] as const;
 
-  await dbDeleteAllDoseLogs();
-  await appendDoseLogs(data.doseLogs);
+export function keepPrivacySwitches<T extends object>(incoming: T, current: Record<string, unknown> | null | undefined): T {
+  if (!current) return incoming;
+  const out: Record<string, unknown> = { ...(incoming as Record<string, unknown>) };
+  for (const key of PRIVACY_SWITCHES) {
+    if (current[key] === true) out[key] = true;
+  }
+  if (current.widgetPrivacy === true || current.widgetHideMethod === true || current.widgetHideProgress === true) {
+    if (typeof current.widgetPrivacyLabel === "string") out.widgetPrivacyLabel = current.widgetPrivacyLabel;
+    if (typeof current.widgetTitle === "string") out.widgetTitle = current.widgetTitle;
+  }
+  return out as T;
+}
+
+/**
+ * Writes a full data snapshot into the app, overwriting whatever is currently
+ * stored. Shared by the local-backup restore below and by the file import
+ * (app/import-data.tsx, via services/import). Destructive: callers confirm
+ * with the user first. Reminders and widgets are the caller's to refresh
+ * afterwards; this file stays free of those modules.
+ *
+ * Dose logs go through dbRestoreAllDoseLogs(): the whole table replaced in one
+ * transaction, so a failed insert (a duplicate id in a hand-edited file) leaves
+ * the previous history in place instead of an empty table (audit, 2026-11-22).
+ * It bypasses the SQLite "replace all" path's circuit breaker (see
+ * doseLogsDb.ts), which is designed to refuse exactly this kind of
+ * full-history overwrite when it isn't clearly intentional; here it is.
+ */
+export async function applyRestoredData(data: DomainData): Promise<{ doseLogCount: number }> {
+  await dbRestoreAllDoseLogs(data.doseLogs);
 
   // Cosmetic view preferences. Guarded and validated because an older backup
   // predates this field (undefined at runtime), same pattern as data.bleeding.
   const dp = data.displayPreferences;
 
+  // Set-up preferences (orderings, hidden items, units...), stored as the raw
+  // strings they were read as. Only keys on the transferable list are written,
+  // whatever the snapshot carries; absent before 1.3.0, hence the guard.
+  const prefs = data.preferences ?? {};
+  const prefWrites = TRANSFERABLE_PREFERENCE_KEYS
+    .filter((key) => typeof prefs[key] === "string")
+    .map((key) => storageSet(key, prefs[key]));
+
+  // Read before anything is written. A failed read is treated as "nothing to keep".
+  let current: Record<string, unknown> | null = null;
+  try { current = (await getReminderSettings()) as Record<string, unknown> | null; } catch {}
+  const reminderSettings = keepPrivacySwitches(data.reminderSettings ?? {}, current);
+
   await Promise.all([
+    ...prefWrites,
     saveMedications(data.medications),
     saveSymptomLogs(data.diaryLogs),
     saveBloodTestLogs(data.bloodTests),
     saveBleedingLogs(data.bleeding ?? []),
-    data.reminderSettings ? saveReminderSettings(data.reminderSettings) : Promise.resolve(),
+    // A snapshot with no reminders clears the phone's: left in place, they pointed at
+    // medication ids that no longer existed after the import (audit, 2026-11-22).
+    // This phone's privacy switches are kept (see keepPrivacySwitches).
+    saveReminderSettings(reminderSettings),
     data.unitPreferences ? saveUnitPreferences(data.unitPreferences) : Promise.resolve(),
     saveCustomTrackingItems(data.customTrackingItems),
     saveCustomBloodMarkers(data.customBloodMarkers),
@@ -269,4 +315,14 @@ export async function restoreFromLocalBackup(filename: string): Promise<{ doseLo
   ]);
 
   return { doseLogCount: data.doseLogs.length };
+}
+
+/**
+ * Restores all health data from a local backup file. Destructive and must only
+ * be called after explicit user confirmation (the Settings screen shows a
+ * two-step dialog with the snapshot's contents first).
+ */
+export async function restoreFromLocalBackup(filename: string): Promise<{ doseLogCount: number }> {
+  const parsed = await _loadBackupFile(filename);
+  return applyRestoredData(parsed.data);
 }

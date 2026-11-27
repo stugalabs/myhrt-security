@@ -64,7 +64,7 @@ signatures match, not everything bundled and not what runs. The traffic capture 
 the next section is the behavioural check.
 
 Two other items need to be highlighted. The permission list includes
-`android.permission.DYNAMIC_RECEIVER_NOT_EXPORTED`, a self-permission Android's own
+`health.myhrt.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`, a self-permission Android's own
 support libraries add as a hardening: it lets the app keep its internal broadcast
 receivers private, so no other app can send them spoofed messages. It is not
 requested by the app's own code, grants no network or data access, and the app
@@ -73,6 +73,13 @@ absent or non-conforming: the app is signed through Google Play App Signing with
 the v2/v3 APK signature scheme, and Exodus's parser reads only the legacy v1 JAR
 signature, so it reports none. The signature is verifiable with `apksigner verify
 --print-certs` or on the Play Console App Signing page.
+
+The APK published at github.com/stugalabs/myhrt-releases is the same Play-signed
+build, downloaded from the Play Console, so it carries the same certificate. Each
+release page prints the file's SHA-256. The signing certificate's SHA-256
+fingerprint is `e4b9d88edcc12904fa9680d59508ddaf42e3af80bebe2f168d44702d1a6bb1f4`
+(checked on 1.3.0 with `apksigner verify --print-certs`, 2026-11-26). A download
+whose certificate differs is not the build we publish.
 
 ## 5. The strongest check: watch the traffic
 
@@ -90,12 +97,15 @@ abuse.
 
 It does not, on its own, prove the app can never move data off the device by any
 route at all. The app can still hand a file or a link to another app that *you*
-explicitly choose, such as your browser opening the privacy policy, or the share
-sheet when you export your data. Those are visible actions that you start. The
-reason those handoffs carry no health data is the app's own code, which only ever
-opens its privacy-policy URL and a `mailto:` address, and you can read every one
-of those in this repository. So the permission covers silent, background network
-access, and the code covers the visible handoffs. Together they close both.
+explicitly choose, such as your browser opening the privacy policy, or the system
+file picker when you save an export. Those are visible actions that you start.
+The links the app opens are fixed addresses: its privacy policy and support page
+on myhrt.health, this repository on GitHub, and a `mailto:` address; "Share MyHRT"
+puts a link to the website on the share sheet. None of them carries health data.
+That code is part of the closed application and is not published here, so this
+part rests on our statement and on what you can watch the app do, not on source
+you can read. So the permission covers silent, background network access, which
+you can verify; the visible handoffs are few, fixed, and started by you.
 
 One caveat worth stating plainly: a **debug** build does carry `INTERNET`, because
 the development server delivers the app's code over the local network during

@@ -7,7 +7,7 @@ and verify on the installed app that it cannot send that data anywhere.
 MyHRT is a private hormone-replacement-therapy tracker. All data stays on your
 device: no accounts, no servers, no tracking. This repository contains the
 **exact code** MyHRT uses to encrypt that data at rest, keep its encryption key
-in your device's secure key store, lock the app, and make automatic encrypted
+in your device's secure key store, lock the app, and make optional encrypted
 local backups, plus the build config that removes the app's internet
 permission entirely.
 
@@ -32,7 +32,7 @@ the short version.
 | `src/doseLogsDb.ts` | Stores dose history in SQLite with every row encrypted before it touches disk |
 | `src/doseLogTypes.ts` | The shape of a dose-log record |
 | `src/appAuth.ts` | Optional app lock: PIN and recovery-code hashing (PBKDF2-SHA256, constant-time compare), persisted lockout, device biometrics |
-| `src/localBackup.ts` | Automatic on-device encrypted backups (same device-bound key), and the explicit user-confirmed restore |
+| `src/localBackup.ts` | Optional daily on-device encrypted backups, off until switched on (same device-bound key), and the explicit user-confirmed restore path, shared since 1.3.0 with importing an exported file |
 | `src/config/app.config.js` | The build hook that strips `android.permission.INTERNET` from release builds |
 | `src/config/eas.json` | Build profiles showing `MYHRT_BLOCK_INTERNET=1` set for `preview` and `production` |
 | `src/config/withManifestHardening.js` | The build plugin that, on release builds, adds `tools:node="remove"` markers for the Firebase and transitive datatransport manifest entry points (messaging and component-discovery services, init provider, instance-id/`c2dm` receiver, transport schedulers), plus defensive markers for ML Kit / code-scanner left over from a since-removed dev dependency, and drops the duplicate `com.google.firebase.messaging.default_notification_*` meta-data the notifications plugin writes alongside the local-notification icon settings. It removes manifest entry points, not the compiled DEX classes. |
@@ -107,13 +107,14 @@ the source matches the build, is a property of the shipped app itself:
   [εxodus Privacy](https://reports.exodus-privacy.eu.org/), **before** you
   install anything. So the app cannot silently phone home or stream your data to
   a server in the background. Two caveats: (1) it can still hand a file or a link to another app *you*
-  explicitly choose: your browser opening the privacy policy, the export share
-  sheet you tap, which is a visible action routed through Android, not the app
-  reaching the network itself; and (2) lacking the permission does not by itself
-  stop an app from smuggling data *inside* such a handoff, so the real assurance
-  there is the code: the only links MyHRT opens are its own privacy policy and a
-  `mailto:` address, they carry no health data, and you can read every one of
-  them.
+  explicitly choose: your browser opening the privacy policy, the system file
+  picker when you save an export, which is a visible action routed through Android,
+  not the app reaching the network itself; and (2) lacking the permission does not
+  by itself stop an app from smuggling data *inside* such a handoff. The links
+  MyHRT opens are fixed addresses (its privacy policy and support page on
+  myhrt.health, this repository on GitHub, and a `mailto:` address), and they carry
+  no health data. That code is in the closed application, not in this repository,
+  so for this point you have our statement and what you can watch the app do.
 - **No analytics, ad, or crash-reporting SDK.** Two bundled leftovers a decompiler
   will still surface. `expo-notifications`, the library behind reminders, brings
   Firebase Cloud Messaging with it; its Kotlin names the `FirebaseMessaging` class

@@ -36,7 +36,7 @@ a real audit.
 
 | Scenario | Defended? | How |
 |---|---|---|
-| The app sends your data to us or a third party | Yes | There is no server and no networking code, and the release build has no INTERNET permission (see §3). |
+| The app sends your data to us or a third party | Yes | There is no server, the app makes no network calls of its own, and the release build has no INTERNET permission (see §3). |
 | Lost or stolen phone, locked | Yes | The device lock plus encryption at rest (§4); the key sits in the OS secure key store. |
 | Someone pulls the app's files off the device at rest | Yes | The database holds only ciphertext (§4). |
 | Casual snooping on an unlocked phone | Partly | The optional app lock (§6) is a barrier, not a cryptographic wall. |
@@ -121,8 +121,11 @@ permission it too has nothing to open.
 **The strongest single check** is to run a release build behind a deny-all
 firewall or packet capture (PCAPdroid, NetGuard, mitmproxy) and confirm nothing
 goes out during normal use. External links, like the privacy policy or a `mailto:`,
-open through another app in its own process. MyHRT opens no socket, and there is no
-WebView anywhere.
+open through another app in its own process. MyHRT opens no socket, and no screen
+of the app uses a WebView. There is no WebView module among its dependencies. A
+decompiler will find one reference to the class, in the navigation library
+(`react-native-screens`), which checks whether a screen contains a WebView and
+never creates one.
 
 **One caveat, stated plainly:** a debug build carries INTERNET, because the
 development server delivers the app's code over the local network. Check a release
@@ -144,13 +147,28 @@ home-screen widget works, not something specific to MyHRT. Be precise about what
 exported means here: not only the launcher, but any app installed on the device
 can query this provider and read the currently rendered widget image. That image
 can show medication names and doses, so the real control is in the app's
-widget-privacy settings: "Hide names on widget" replaces them with a neutral
-label, and the widget can also hide the delivery method and the dose count. With
-those on, the rendered image carries nothing sensitive, whoever reads it. An
+widget settings. "Generic to-do list" replaces every medication name with
+"Task" (or a word of the user's choosing, numbered when there are several
+medications), leaves out the dose, brand and delivery method, and words the
+rest like a to-do list ("2 of 3 done", "done 08:12"); "Show only medication
+names" drops the dose and method while keeping the names. With the to-do list
+on, what the rendered image still carries is the number of doses done today,
+the times they were logged or are due, and the dates of upcoming non-daily
+doses, none of it naming a medication, a dose or a method; whoever reads it
+sees a to-do list. An
 earlier build added a config plugin to make this provider non-exported (readable
 only by the launcher through a temporary per-image grant), but it broke widget
 rendering on some launchers, so it was removed; the provider ships exported.
 Re-landing a launcher-safe version is on the roadmap.
+
+**The exported launcher aliases.** The manifest also lists `activity-alias` entries beside
+`MainActivity`, all exported: seven for the discreet-mode presets (a neutral name and icon,
+since 1.2.0) and three for the accent colours other than teal (1.3.0). Each is an alternative
+front door to the same activity with its own icon and label, carrying the launcher filter and
+a copy of the `myhrt://` link filter. Exactly one entry is enabled at a time; the switch is
+the local `modules/discreet-mode` module, which enables the new entry before disabling the
+old. A launcher entry has to be exported for the home screen to start it, and an alias
+exposes nothing beyond what `MainActivity` already does.
 
 The app's own file-sharing providers, `FileSystemFileProvider` and
 `SharingFileProvider`, are not exported. These are named here so that finding an
@@ -255,8 +273,8 @@ defence against someone who can extract stored data.
 ## 7. Export and local backups
 
 - **Export** produces a JSON or CSV file, generated entirely on the device, with an
-  optional AES-256 password-protected ZIP. You choose where it goes through the OS
-  share sheet. Once it leaves the app it is yours to look after, and it is outside
+  optional AES-256 password-protected ZIP. You choose the folder it is saved to
+  through Android's system file picker. Once it leaves the app it is yours to look after, and it is outside
   MyHRT's control and not covered by "Clear all data." That is by design, since it
   is your data to take, but we state it plainly rather than imply otherwise.
 - **Export staging.** Creating an export (encrypted or not) briefly writes the
@@ -268,6 +286,15 @@ defence against someone who can extract stored data.
 - **Local backups** ([`src/localBackup.ts`](src/localBackup.ts)) are optional,
   on-device, encrypted with the same device-bound key, written to an app-private
   directory, removed on uninstall, and destroyed by "Clear all data."
+- **Import (1.3.0)** reads a JSON export, or the password-protected ZIP, back into
+  the app on the device: the file is chosen through the system file dialog (no
+  storage permission), checked for structure before anything is written, and then
+  applied through the same restore path as a local backup (`applyRestoredData` in
+  the file above), replacing what the app held. A ZIP is unpacked into the private
+  cache only for as long as it takes to read the JSON, then deleted; that folder and
+  the file dialog's own temporary copy are swept again at every launch. Nothing is uploaded. Once imported, the data is
+  encrypted at rest like data entered by hand; the export file itself remains
+  wherever you kept it and is yours to delete.
 
 ## 8. The planned sync feature (not in this version)
 
