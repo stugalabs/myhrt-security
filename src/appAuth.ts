@@ -64,7 +64,10 @@ export async function setLockEnabled(enabled: boolean): Promise<void> {
 
 export async function getLockTimeoutSecs(): Promise<number> {
   const raw = await readLockConfig(LOCK_TIMEOUT_KEY);
-  return raw != null ? parseInt(raw, 10) : 0;
+  const secs = raw != null ? parseInt(raw, 10) : 0;
+  // Not a number (a damaged value) reads as 0, lock at once: left as NaN, the
+  // comparison with the time away was always false and the app never locked.
+  return Number.isFinite(secs) && secs >= 0 ? secs : 0;
 }
 
 export async function setLockTimeoutSecs(secs: number): Promise<void> {
@@ -278,6 +281,10 @@ export async function disableAppLock(): Promise<void> {
     clearRecoveryCode(),
     setLockTimeoutSecs(0),
     setLockMethod('device'),
+    // The failed-attempt count belongs to the PIN that is being removed: left
+    // behind, a lock set up again later started with the old count, or locked
+    // out at once.
+    saveLockoutState(0, null),
     // Remove any legacy plain copies too (pre-migration installs).
     AsyncStorage.removeItem(LOCK_TIMEOUT_KEY),
     AsyncStorage.removeItem(LOCK_METHOD_KEY),

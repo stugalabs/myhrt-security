@@ -41,6 +41,8 @@ import {
   setCalendarStyle,
   setAdherenceChartStyle,
   storageSet,
+  storageGet,
+  storageRemove,
 } from "./storage";
 
 const LAST_BACKUP_DATE_KEY = "last_local_backup_date";
@@ -153,7 +155,12 @@ export async function deleteAllLocalBackups(): Promise<void> {
 export async function runDailyLocalBackupIfNeeded(): Promise<void> {
   try {
     if (!(await isLocalBackupEnabled())) return;
-    const todayStr = new Date().toISOString().substring(0, 10);
+    // The phone's own day, in the YYYY-MM-DD form the gate has always stored.
+    // It was the UTC day: the "day" then turned over in the middle of the
+    // user's day away from UTC. The first run after this change may see a
+    // stored value one day off and make one extra backup, which rotation absorbs.
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const lastRun = await AsyncStorage.getItem(LAST_BACKUP_DATE_KEY);
     if (lastRun === todayStr) return;
 
@@ -235,6 +242,11 @@ const PRIVACY_SWITCHES = [
   "widgetHideMethod",
   "widgetHideProgress",
   "widgetNamesOnly",
+  // The other two switches that keep something off the widget (Settings >
+  // Widgets): the upcoming doses and the title. A restore used to switch both
+  // back off (audit, 2026-12-05).
+  "widgetHideUpcoming",
+  "widgetHideTitle",
 ] as const;
 
 export function keepPrivacySwitches<T extends object>(incoming: T, current: Record<string, unknown> | null | undefined): T {
@@ -250,6 +262,36 @@ export function keepPrivacySwitches<T extends object>(incoming: T, current: Reco
   return out as T;
 }
 
+// The two content switches that stay on when they are on in this phone,
+// whatever the snapshot says: someone who chose not to be shown the
+// anatomy-specific sections should not have an import bring them back.
+const KEPT_WHEN_ON = ["hide_anatomy_sensitive", "anatomy_pref_card_hidden"] as const;
+
+/**
+ * Decides what a restore does with each set-up preference. A snapshot that
+ * carries a preferences block replaces the phone's: a key it holds is written,
+ * and a key it leaves out is removed, so that preference reads as its default
+ * again. Until 2026-12-03 a key the snapshot left out kept the phone's value,
+ * so an accent picked after a "Delete all data" survived an import of a file
+ * from a phone on the default colour. A snapshot with no block at all (written
+ * before 1.3.0) changes nothing.
+ */
+export function planPreferenceRestore(
+  prefs: Record<string, string> | undefined,
+  current: Record<string, string | null | undefined>,
+): { set: [string, string][]; remove: string[] } {
+  const set: [string, string][] = [];
+  const remove: string[] = [];
+  if (!prefs) return { set, remove };
+  for (const key of TRANSFERABLE_PREFERENCE_KEYS) {
+    if ((KEPT_WHEN_ON as readonly string[]).includes(key) && current[key] === "true") continue;
+    const value = prefs[key];
+    if (typeof value === "string") set.push([key, value]);
+    else remove.push(key);
+  }
+  return { set, remove };
+}
+
 /**
  * Writes a full data snapshot into the app, overwriting whatever is currently
  * stored. Shared by the local-backup restore below and by the file import
@@ -263,21 +305,46 @@ export function keepPrivacySwitches<T extends object>(incoming: T, current: Reco
  * It bypasses the SQLite "replace all" path's circuit breaker (see
  * doseLogsDb.ts), which is designed to refuse exactly this kind of
  * full-history overwrite when it isn't clearly intentional; here it is.
+ *
+ * Order (since 2026-12-06): the dose rows are checked first, before anything is
+ * written; then every other record is written; the dose history is replaced
+ * LAST. The other records are about 45 separate writes to secure storage and
+ * cannot be made one step with the database, so a failure among them can still
+ * leave a mix of old and new there. What the order gives: a snapshot whose dose
+ * rows would be refused changes nothing at all, and a failure among the other
+ * writes leaves the previous dose history in place. Before, the history was
+ * replaced first, so that same failure left the new history beside old
+ * medications. The dose history is either fully the snapshot's or unchanged in
+ * every case, which is what the two failure messages say.
  */
 export async function applyRestoredData(data: DomainData): Promise<{ doseLogCount: number }> {
-  await dbRestoreAllDoseLogs(data.doseLogs);
+  // The one known way the last step fails is a row the table cannot take: no
+  // id, or an id used twice. Found here, nothing has been written yet.
+  const seenIds = new Set<string>();
+  for (const log of data.doseLogs) {
+    if (!log || typeof log.id !== "string" || log.id === "" || seenIds.has(log.id)) {
+      throw new Error("The snapshot's dose history has a row with a missing or repeated id.");
+    }
+    seenIds.add(log.id);
+  }
 
   // Cosmetic view preferences. Guarded and validated because an older backup
   // predates this field (undefined at runtime), same pattern as data.bleeding.
   const dp = data.displayPreferences;
 
   // Set-up preferences (orderings, hidden items, units...), stored as the raw
-  // strings they were read as. Only keys on the transferable list are written,
-  // whatever the snapshot carries; absent before 1.3.0, hence the guard.
-  const prefs = data.preferences ?? {};
-  const prefWrites = TRANSFERABLE_PREFERENCE_KEYS
-    .filter((key) => typeof prefs[key] === "string")
-    .map((key) => storageSet(key, prefs[key]));
+  // strings they were read as. Only keys on the transferable list are touched,
+  // whatever the snapshot carries; see planPreferenceRestore for the rule.
+  const keptNow: Record<string, string | null> = {};
+  for (const key of KEPT_WHEN_ON) {
+    // A failed read is treated as "not on".
+    try { keptNow[key] = await storageGet(key); } catch { keptNow[key] = null; }
+  }
+  const prefPlan = planPreferenceRestore(data.preferences, keptNow);
+  const prefWrites = [
+    ...prefPlan.set.map(([key, value]) => storageSet(key, value)),
+    ...prefPlan.remove.map((key) => storageRemove(key)),
+  ];
 
   // Read before anything is written. A failed read is treated as "nothing to keep".
   let current: Record<string, unknown> | null = null;
@@ -313,6 +380,9 @@ export async function applyRestoredData(data: DomainData): Promise<{ doseLogCoun
     dp?.adherenceChartStyle === "dots" || dp?.adherenceChartStyle === "line"
       ? setAdherenceChartStyle(dp.adherenceChartStyle) : Promise.resolve(),
   ]);
+
+  // Last, and in one transaction: see the note on the order above.
+  await dbRestoreAllDoseLogs(data.doseLogs);
 
   return { doseLogCount: data.doseLogs.length };
 }

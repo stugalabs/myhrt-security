@@ -58,9 +58,15 @@ export function encryptGcm(key: Uint8Array, plaintext: string): string {
 }
 
 export function decryptGcm(key: Uint8Array, stored: string): string {
+  // A value that is not in the stored format is refused by name. Without these
+  // two checks it still failed, but further down and by accident: with no dot
+  // the nonce was cut from the wrong place, and a body shorter than the tag
+  // gave a tag of the wrong length.
   const dot = stored.indexOf(".");
+  if (dot === -1) throw new Error("aesGcm: not an encrypted value (no separator)");
   const nonce = _b64ToU8(stored.slice(0, dot));
   const combined = _b64ToU8(stored.slice(dot + 1));
+  if (combined.length < TAG_LEN) throw new Error("aesGcm: encrypted value is too short to hold its tag");
   const body = combined.subarray(0, combined.length - TAG_LEN);
   const tag = combined.subarray(combined.length - TAG_LEN);
   const decipher = createDecipheriv("aes-256-gcm", key, nonce);

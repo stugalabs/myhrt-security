@@ -46,17 +46,49 @@ function _b64ToU8(b64: string): Uint8Array {
 
 let _keyPromise: Promise<Uint8Array> | null = null;
 
+/**
+ * Thrown when the key is not in secure storage while dose logs encrypted under
+ * it are in the database. A key is only ever made for an EMPTY database: making
+ * one here would leave every existing row unreadable for good, with new rows
+ * under the new key beside them, and the app showing an empty history as if
+ * nothing had happened. The system's secure storage can report a key as absent
+ * (expo-secure-store removes an entry it cannot decrypt and returns nothing; a
+ * Keystore can fail for a moment), so absent does not mean "never existed".
+ * The rows are left exactly as they are: if the key comes back, they open again.
+ */
+export class DoseLogKeyMissingError extends Error {
+  constructor() {
+    super("The key for the dose history is missing while the history exists");
+    this.name = "DoseLogKeyMissingError";
+  }
+}
+
+async function _storedRowCount(): Promise<number> {
+  const db = await _getDb();
+  const row = await db.getFirstAsync<{ c: number }>("SELECT COUNT(*) as c FROM dose_logs");
+  return row?.c ?? 0;
+}
+
 async function _getOrCreateKey(): Promise<Uint8Array> {
   const existing = await SecureStorage.getItem(DB_KEY_STORAGE_KEY);
   if (existing) return _b64ToU8(existing);
+  if ((await _storedRowCount()) > 0) throw new DoseLogKeyMissingError();
   const key = new Uint8Array(32); // AES-256
   Crypto.getRandomValues(key);
   await SecureStorage.setItem(DB_KEY_STORAGE_KEY, _u8ToB64(key));
   return key;
 }
 
+// A read that fails (the Keychain refuses while the phone is locking, say) is
+// not kept: the next call tries again. Kept, one failure left every dose-log
+// read and write failing until the app was restarted.
 function _getKey(): Promise<Uint8Array> {
-  if (!_keyPromise) _keyPromise = _getOrCreateKey();
+  if (!_keyPromise) {
+    _keyPromise = _getOrCreateKey().catch((e) => {
+      _keyPromise = null;
+      throw e;
+    });
+  }
   return _keyPromise;
 }
 
@@ -97,7 +129,11 @@ function _getDb(): Promise<SQLite.SQLiteDatabase> {
         "CREATE TABLE IF NOT EXISTS dose_logs (id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL)"
       );
       return db;
-    })();
+    })().catch((e) => {
+      // As with the key: a failed open is tried again on the next call.
+      _dbPromise = null;
+      throw e;
+    });
   }
   return _dbPromise;
 }
@@ -349,6 +385,41 @@ export async function dbUpdateDoseLog(id: string, updates: Partial<DoseLog>): Pr
   });
 }
 
+/**
+ * The same change to many rows as one transaction. A dose changed from a date
+ * years back touches every dose since: one statement per row, each committed
+ * by itself, took a long time on a slow phone and left the history half
+ * changed if the app was closed part-way. A row that is not found is skipped.
+ * Returns how many rows were changed.
+ */
+export async function dbUpdateDoseLogs(ids: string[], updates: Partial<DoseLog>): Promise<number> {
+  if (ids.length === 0) return 0;
+  return _withDbLock(async () => {
+    const db = await _getDb();
+    const key = await _getKey();
+    const changed: DoseLog[] = [];
+    await db.withTransactionAsync(async () => {
+      for (const id of ids) {
+        let existing = _cache?.get(id);
+        if (!existing) {
+          const row = await db.getFirstAsync<{ payload: string }>("SELECT payload FROM dose_logs WHERE id = ?", id);
+          if (!row) continue;
+          const decoded = _rowToLog(key, row.payload);
+          if (!decoded) continue;
+          existing = decoded;
+        }
+        const updated = { ...existing, ...updates };
+        await db.runAsync("UPDATE dose_logs SET payload = ? WHERE id = ?", _encrypt(key, JSON.stringify(updated)), id);
+        changed.push(updated);
+      }
+    });
+    // Only once the transaction has been committed: a rolled-back change must
+    // not stay in the copy held in memory.
+    if (_cache) for (const log of changed) _cache.set(log.id, log);
+    return changed.length;
+  });
+}
+
 export async function dbDeleteDoseLog(id: string): Promise<void> {
   await _withDbLock(async () => {
     const db = await _getDb();
@@ -391,6 +462,45 @@ export async function dbDeleteDoseLogsForMedication(medId: string): Promise<void
   });
 }
 
+/**
+ * True when dose logs are stored and their key is not: the state
+ * DoseLogKeyMissingError describes. Reads only; it never makes a key, so it is
+ * safe to call before consent on a new install. A read that fails is "no".
+ */
+export async function dbDoseLogKeyMissing(): Promise<boolean> {
+  try {
+    // A key already in use this session is a key that exists.
+    if (_keyPromise) {
+      try { await _keyPromise; return false; } catch { /* fall through to the stored state */ }
+    }
+    if (await SecureStorage.getItem(DB_KEY_STORAGE_KEY)) return false;
+    return (await _storedRowCount()) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Removes dose logs that can no longer be opened, so a new key can be made and
+ * logging can start again. Does nothing while the key is present: it can only
+ * remove rows that are already unreadable. The user's choice, behind a
+ * confirmation ("Reset dose history only").
+ */
+export async function dbDiscardUnreadableDoseLogs(): Promise<boolean> {
+  return _withDbLock(async () => {
+    try {
+      await _getKey();
+      return false; // the history can be opened: nothing to discard
+    } catch (e) {
+      if (!(e instanceof DoseLogKeyMissingError)) throw e;
+    }
+    const db = await _getDb();
+    await db.execAsync("DELETE FROM dose_logs");
+    _cache = new Map();
+    return true;
+  });
+}
+
 export async function dbDeleteAllDoseLogs(): Promise<void> {
   await _withDbLock(async () => {
     const db = await _getDb();
@@ -411,7 +521,18 @@ export async function dbDeleteAllDoseLogs(): Promise<void> {
 export async function dbRestoreAllDoseLogs(logs: DoseLog[]): Promise<void> {
   await _withDbLock(async () => {
     const db = await _getDb();
-    const key = await _getKey();
+    // With the key missing, the rows in place cannot be opened and would stop a
+    // key from being made (DoseLogKeyMissingError). A restore replaces them
+    // anyway, so they are removed first: this is how an exported backup file
+    // is imported when the history cannot be opened.
+    let key: Uint8Array;
+    try {
+      key = await _getKey();
+    } catch (e) {
+      if (!(e instanceof DoseLogKeyMissingError)) throw e;
+      await db.execAsync("DELETE FROM dose_logs");
+      key = await _getKey();
+    }
     await db.withTransactionAsync(async () => {
       await db.runAsync("DELETE FROM dose_logs");
       if (logs.length > 0) await _insertRows(db, key, logs);

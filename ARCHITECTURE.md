@@ -15,14 +15,14 @@ than the code supports, that is a bug in the claim, and we want to hear about it
 
 - **MyHRT v1 is an Android app.** Every security property described here is about
   the **Android release build** unless it says otherwise.
-- **iOS is planned and is not covered here.** The shared code compiles for iOS,
-  but the parts that actually matter for security are platform-specific: the
-  Keychain accessibility class, what happens to data on uninstall, the Data
-  Protection class, whether a key can be gated behind biometrics, app-switcher
-  snapshots, and so on. None of that has been implemented or verified yet, so this
-  document makes no iOS claims. When there is an iOS release, it will get its own
-  documented and verified analysis first. Do not read the Android guarantees below
-  as iOS guarantees.
+- **iOS is in preparation, not released, and not covered here.** The parts that
+  matter for security are platform-specific: the Keychain accessibility class,
+  what happens to data on uninstall, the Data Protection class, whether a key can
+  be gated behind biometrics, app-switcher snapshots, and so on. The files in
+  `src/` are the app's own, so they already contain the iPhone code paths (the
+  Keychain write options in `secureStorage.ts`, for one), but this document makes
+  no iOS claims. An iOS release will come with its own written analysis. Do not
+  read the Android guarantees below as iOS guarantees.
 - **Web is not a security target.** The project builds for web only as a
   development convenience. No web build is published. Browser storage is not
   hardware-backed and has a completely different threat model, so nothing here
@@ -134,11 +134,17 @@ build, which is what you install.
 **The two exported providers.** Decompiling the manifest shows two exported
 content providers, and each has a specific reason.
 
-`expo.modules.clipboard.ClipboardFileProvider` ships with `expo-clipboard`, the
-module MyHRT uses to copy your recovery code, and the library requires it to be
-exported (the app fails to launch otherwise). MyHRT only ever puts text on the
-clipboard, never a file or image, so nothing is written to the paths this
-provider would serve, and it is never exercised.
+`expo.modules.clipboard.ClipboardFileProvider` ships with `expo-clipboard`, and
+the library requires it to be exported (the app fails to launch otherwise). The
+one thing MyHRT copies is your recovery code. Since 1.3.1 that copy goes through
+a few lines of the app's own Android code, which mark the clip as sensitive (so
+Android 13 and later hide it in the clipboard preview) and remove it when you
+come back to the app; `expo-clipboard` stays as the fallback and for checking
+that the clipboard still holds the code before it is removed. Another app can
+read the clipboard while the code is on it, and a keyboard's clipboard history
+may keep its own copy; neither is something the app can prevent. MyHRT only
+ever puts text on the clipboard, never a file or image, so nothing is written
+to the paths this provider would serve, and it is never exercised.
 
 `com.reactnativeandroidwidget.RNWidgetImageProvider` serves the home-screen
 widget's rendered image. An Android widget is drawn by the launcher, a separate
@@ -196,6 +202,16 @@ Keystore, iOS Keychain) through `expo-secure-store`, under `dose_logs_db_key`. S
 [`src/doseLogsDb.ts`](src/doseLogsDb.ts). The key is loaded into memory only to
 encrypt or decrypt, and it is never transmitted. The same key is reused by the
 local-backup feature, so there is exactly one stored key, not copies.
+
+Since 1.3.1 a key is only ever generated for an empty database. If the key store
+reports no key while encrypted rows exist, the app stops (`DoseLogKeyMissingError`
+in `doseLogsDb.ts`) and offers to try again, to import an exported file, or to
+reset the dose history; earlier versions generated a new key, after which the
+existing rows could not be decrypted. There is no second copy of the key and no
+recovery of those rows without it. In the same release, a value too large for one
+key-store entry is replaced by writing its new chunks first and switching one
+small record to them, so an interrupted write leaves the old value in place
+(`secureStorage.ts`).
 
 **On "hardware-backed."** The key store is hardware-backed on devices that support
 it, and software-backed on devices that don't. Availability varies by device,
@@ -277,12 +293,15 @@ defence against someone who can extract stored data.
   through Android's system file picker. Once it leaves the app it is yours to look after, and it is outside
   MyHRT's control and not covered by "Clear all data." That is by design, since it
   is your data to take, but we state it plainly rather than imply otherwise.
-- **Export staging.** Creating an export (encrypted or not) briefly writes the
-  unencrypted content to the app's private cache directory before it is zipped,
-  then deletes it right after (and sweeps the directory again at every app launch).
-  The cache is app-private, so no co-installed app can read it on an unrooted
-  device; the residual exposure is forensic, since deleted flash content is not
-  guaranteed unrecoverable until its blocks are reused.
+- **Export staging.** Since 1.3.1 an export without a password is written straight
+  to the file in the folder you chose, with no copy in the app's cache (up to 1.3.0
+  it was written to the private cache first and deleted after saving). A
+  password-protected export still writes the unencrypted content to the app's
+  private cache directory for as long as it takes to zip it, then deletes it (and
+  the directory is swept again at every app launch). The cache is app-private, so
+  no co-installed app can read it on an unrooted device; the residual exposure is
+  forensic, since deleted flash content is not guaranteed unrecoverable until its
+  blocks are reused.
 - **Local backups** ([`src/localBackup.ts`](src/localBackup.ts)) are optional,
   on-device, encrypted with the same device-bound key, written to an app-private
   directory, removed on uninstall, and destroyed by "Clear all data."
