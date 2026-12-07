@@ -78,7 +78,7 @@ The APK published at github.com/stugalabs/myhrt-releases is the same Play-signed
 build, downloaded from the Play Console, so it carries the same certificate. Each
 release page prints the file's SHA-256. The signing certificate's SHA-256
 fingerprint is `e4b9d88edcc12904fa9680d59508ddaf42e3af80bebe2f168d44702d1a6bb1f4`
-(checked on 1.3.0 with `apksigner verify --print-certs`, 2026-11-26). A download
+(checked on 1.3.1 with `apksigner verify --print-certs`, 2026-12-07). A download
 whose certificate differs is not the build we publish.
 
 ## 5. The strongest check: watch the traffic
