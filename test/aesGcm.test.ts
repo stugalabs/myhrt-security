@@ -67,3 +67,22 @@ describe("aesGcm wire-format compatibility", () => {
     expect(() => decryptGcm(otherKey, stored)).toThrow();
   });
 });
+
+describe("decryptGcm input checks", () => {
+  it("refuses a value with no separator, by name", () => {
+    expect(() => decryptGcm(KEY, "bm90LWVuY3J5cHRlZA==")).toThrow(/no separator/);
+    expect(() => decryptGcm(KEY, "")).toThrow(/no separator/);
+  });
+
+  it("refuses a body shorter than the 16-byte tag, by name", () => {
+    const stored = encryptGcm(KEY, "sensitive");
+    const nonce = stored.slice(0, stored.indexOf("."));
+    const short = Buffer.from(new Uint8Array(15)).toString("base64");
+    expect(() => decryptGcm(KEY, `${nonce}.${short}`)).toThrow(/too short/);
+    expect(() => decryptGcm(KEY, `${nonce}.`)).toThrow(/too short/);
+  });
+
+  it("still opens an empty plaintext, whose body is the tag alone", () => {
+    expect(decryptGcm(KEY, encryptGcm(KEY, ""))).toBe("");
+  });
+});

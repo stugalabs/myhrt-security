@@ -7,7 +7,7 @@ please report it **privately** so it can be fixed before it's disclosed. Any of
 these works; use whichever suits you:
 
 - **The contact form at [myhrt.health/contact](https://myhrt.health/contact/)**,
-  which needs no email address if you'd rather stay anonymous.
+  which needs no email address if you'd rather not leave one.
 - **Email: privacy@myhrt.health**
 - **GitHub's private "Report a vulnerability" form** on this repository (the
   Security tab), which keeps the report between you and the maintainer.

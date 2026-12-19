@@ -11,6 +11,13 @@ in your device's secure key store, lock the app, and make optional encrypted
 local backups, plus the build config that removes the app's internet
 permission entirely.
 
+**On iPhone the picture is different in places, and weaker in one.** Removing
+the internet permission is an Android mechanism; iOS has nothing like it, so on
+iPhone "sends nothing" rests on the app's code and not on the system. That and
+the other differences (the Keychain after the app is deleted, backups, the
+widget, screenshots) are in [docs/IOS.md](docs/IOS.md). Unless a section says
+otherwise, this README describes the Android app.
+
 The source files are copied **verbatim** from the app; nothing has been
 rewritten or simplified for show. The one exception is the test file, whose
 `import` paths are adjusted so the suite runs standalone in this repository. Its
@@ -112,7 +119,7 @@ the source matches the build, is a property of the shipped app itself:
   not the app reaching the network itself; and (2) lacking the permission does not
   by itself stop an app from smuggling data *inside* such a handoff. The links
   MyHRT opens are fixed addresses (its privacy policy and support page on
-  myhrt.health, this repository on GitHub, and a `mailto:` address), and they carry
+  myhrt.health, this repository on GitHub, and its two `mailto:` addresses), and they carry
   no health data. That code is in the closed application, not in this repository,
   so for this point you have our statement and what you can watch the app do.
 - **No analytics, ad, or crash-reporting SDK.** Two bundled leftovers a decompiler

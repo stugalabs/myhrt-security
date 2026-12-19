@@ -32,7 +32,7 @@ repository like this are not code, and they are genuinely welcome.
 - **Share it.** Tell someone who might find MyHRT useful. Word of mouth is how a
   local-first, no-accounts app reaches the people it is for.
 - **Support the project.** Entirely optional. There is a Sponsor button on this
-  repo (Ko-fi) if you would like to chip in. The app stays free either way.
+  repo (Ko-fi) if you would like to chip in. What the app offers today stays free either way.
 
 MyHRT is a small, independent project run by one maintainer, so replies may not be
 instant, but every message is read. Thank you for helping make it better and more

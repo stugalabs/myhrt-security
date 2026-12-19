@@ -1,4 +1,4 @@
-# Architecture and security:
+# Architecture and security
 
 This document exists so you don't have to take our word for anything. MyHRT makes
 privacy claims, and the point of publishing this code is that each claim can be
@@ -13,16 +13,15 @@ than the code supports, that is a bug in the claim, and we want to hear about it
 
 ## Read this first: what platform this covers
 
-- **MyHRT v1 is an Android app.** Every security property described here is about
-  the **Android release build** unless it says otherwise.
-- **iOS is in preparation, not released, and not covered here.** The parts that
-  matter for security are platform-specific: the Keychain accessibility class,
-  what happens to data on uninstall, the Data Protection class, whether a key can
-  be gated behind biometrics, app-switcher snapshots, and so on. The files in
-  `src/` are the app's own, so they already contain the iPhone code paths (the
-  Keychain write options in `secureStorage.ts`, for one), but this document makes
-  no iOS claims. An iOS release will come with its own written analysis. Do not
-  read the Android guarantees below as iOS guarantees.
+- **This document is about the Android app.** Every security property described
+  here is about the **Android release build** unless it says otherwise.
+- **The iPhone version has its own page: [`docs/IOS.md`](docs/IOS.md).** The
+  parts that matter for security are platform-specific: the Keychain
+  accessibility class, what happens to data when the app is deleted, backups,
+  the widget, app-switcher snapshots, and above all the network, where iOS has
+  nothing like Android's permission. **Do not read the Android guarantees below
+  as iPhone guarantees.** The no-network guarantee in particular is enforced by
+  the system on Android and rests on the app's code on iPhone.
 - **Web is not a security target.** The project builds for web only as a
   development convenience. No web build is published. Browser storage is not
   hardware-backed and has a completely different threat model, so nothing here
@@ -44,7 +43,7 @@ a real audit.
 | Malware or a rooted device, phone unlocked | **No** | An attacker running with your privileges can read keys in memory and data in the clear. Encryption at rest protects data on disk, not against code running as you. |
 | Live instrumentation (e.g. Frida) or forensic extraction (e.g. Cellebrite) on an unlocked, rooted device | **No, out of scope** | Same reason as the row above: code running as you sees the key in memory and the plaintext while the app is open, and can dump the app's heap. This is not something a React Native app can defend against. If your threat model includes a determined actor with a rooted device in hand, this is not the right tool. |
 | Data you exported or shared, after it leaves the app | **No, out of scope** | Exports are yours to place wherever you choose (§7). |
-| Someone seeing the app itself on your device | **Partly** | The encryption protects what you record, not the fact that MyHRT is installed. Since 1.2.0, discreet mode (Settings > Privacy > App icon and name, Android only) swaps the launcher name and icon for a neutral preset, which also carries into the recent-apps list and the lock-screen title. That hides the app from a glance, not from a search: the real label and the package name (`health.myhrt`) remain visible under Settings > Apps, in the app-info page, on Google Play, in the widget picker and in the header Android stamps on every notification, and any app allowed to list installed packages can see it. The other privacy settings (generic notification text and a plain bell icon, hidden widget names, screenshot blocking) reduce what appears on a locked or shared screen. |
+| Someone seeing the app itself on your device | **Partly** | The encryption protects what you record, not the fact that MyHRT is installed. Since 1.2.0, discreet mode (Settings > Privacy > App icon and name; on iPhone the icon only, see [docs/IOS.md](docs/IOS.md)) swaps the launcher name and icon for a neutral preset, which also carries into the recent-apps list and the lock-screen title. That hides the app from a glance, not from a search: the real label and the package name (`health.myhrt`) remain visible under Settings > Apps, in the app-info page, on Google Play, in the widget picker and in the header Android stamps on every notification, and any app allowed to list installed packages can see it. The other privacy settings (generic notification text and a plain bell icon, hidden widget names, screenshot blocking) reduce what appears on a locked or shared screen. |
 
 ## 2. What we claim, and what we don't
 
@@ -56,7 +55,9 @@ a real audit.
 - Clearing the app's data removes the records and keys MyHRT manages on the device.
 
 **We do not claim:**
-- Anything about iOS or web security (see the platform note above).
+- That any of the above holds in the same way on iPhone. What holds there, and
+  what does not, is in [`docs/IOS.md`](docs/IOS.md).
+- Anything about web security (see the platform note above).
 - Protection against an attacker running code on an unlocked device.
 - That the app lock is a strong cryptographic boundary. It is a privacy barrier.
 - That data you have already exported or shared is still under our control.
@@ -253,15 +254,18 @@ application, not reproduced here, but its behaviour is described below):
   expanded-card flag or a units preference implies a feature is in use, which the
   app's presence on the device already implies.
 
-**Deletion is scoped, not magic.** "Clear all data" removes every registered
+**Deletion is scoped, not magic.** "Delete all data" removes every registered
 encrypted key, drops the dose-log table, and deletes the database key. Once that
 key is gone, the remaining ciphertext is computationally infeasible to recover.
 Two limits: exported or shared files are outside the app and survive this
 (see §7), and the sweep only covers keys the app knows about, which is enforced by
 a review rule and a test in the closed app rather than by the OS. Uninstalling the
 app removes its sandbox, including the database file, under normal Android
-behaviour. `allowBackup` is set to `false`, so the app's data is excluded from
-Android's cloud and device-transfer backups.
+behaviour. `allowBackup` is set to `false`, which keeps the app's data out of Android's
+cloud backup, and a data-extraction rules file
+([`src/config/withBackupRules.js`](src/config/withBackupRules.js)) excludes it
+from both cloud backup and the device-to-device transfer of Android 12 and
+later, which `allowBackup` alone does not cover.
 
 ## 6. App lock, PIN, and recovery: a barrier, not a boundary
 
@@ -291,7 +295,7 @@ defence against someone who can extract stored data.
 - **Export** produces a JSON or CSV file, generated entirely on the device, with an
   optional AES-256 password-protected ZIP. You choose the folder it is saved to
   through Android's system file picker. Once it leaves the app it is yours to look after, and it is outside
-  MyHRT's control and not covered by "Clear all data." That is by design, since it
+  MyHRT's control and not covered by "Delete all data." That is by design, since it
   is your data to take, but we state it plainly rather than imply otherwise.
 - **Export staging.** Since 1.3.1 an export without a password is written straight
   to the file in the folder you chose, with no copy in the app's cache (up to 1.3.0
@@ -304,7 +308,7 @@ defence against someone who can extract stored data.
   blocks are reused.
 - **Local backups** ([`src/localBackup.ts`](src/localBackup.ts)) are optional,
   on-device, encrypted with the same device-bound key, written to an app-private
-  directory, removed on uninstall, and destroyed by "Clear all data."
+  directory, removed on uninstall, and destroyed by "Delete all data."
 - **Import (1.3.0)** reads a JSON export, or the password-protected ZIP, back into
   the app on the device: the file is chosen through the system file dialog (no
   storage permission), checked for structure before anything is written, and then
@@ -338,7 +342,9 @@ Published on purpose, so the gaps are visible rather than discovered:
 
 - No independent third-party audit yet. Planned as a scoped engagement as the
   project can support it.
-- No iOS security analysis yet. iOS will get its own before any iOS release.
+- The iPhone analysis ([`docs/IOS.md`](docs/IOS.md)) is our own, from one test
+  phone. Its open questions are listed at its end, and the iPhone-only source
+  (the Swift widget among it) is not published here yet.
 - No reproducible build yet, so an auditor cannot yet confirm that the store binary
   matches a given commit. Planned: a pinned toolchain, a published commit tag and
   signed release hash, and a documented build path.
@@ -362,5 +368,5 @@ Security or privacy issues, privately, by whichever route suits you: the contact
 form at [myhrt.health/contact](https://myhrt.health/contact/) (no email address
 needed), **privacy@myhrt.health**, or GitHub's private "Report a vulnerability"
 form on this repository. Please don't open a public issue for an undisclosed
-vulnerability. [SECURITY.md](SECURITY.md) has the details; a formal disclosure
-policy is on the roadmap above.
+vulnerability. [SECURITY.md](SECURITY.md) has the details. There is no formal
+disclosure policy yet.

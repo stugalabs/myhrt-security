@@ -2,9 +2,9 @@
   "name": "myhrt-security",
   "version": "1.0.0",
   "description": "The at-rest encryption and secure-storage layer of the MyHRT app, published so anyone can read and verify how MyHRT protects health data on the device.",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://myhrt.health",
-  "private": false,
+  "private": true,
   "scripts": {
     "test": "jest"
   },
