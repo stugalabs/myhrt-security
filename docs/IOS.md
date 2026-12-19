@@ -58,7 +58,7 @@ What does not support it, stated plainly:
 **The strongest check you can make yourself** is to run the app behind a proxy
 or packet capture and watch for traffic, and to look at App Privacy Report
 after some days of use. The App Store's "Data Not Collected" label is our own
-declaration to Apple. Apple does not verify it.
+declaration to Apple. Apple does not independently verify it.
 
 ## 2. Where data is kept
 
@@ -103,7 +103,7 @@ app is deleted**, and most of MyHRT's records are Keychain entries.
   again.
 - What the app does about it: on the first launch after an install, before
   anything is read, it removes whatever an earlier install left in the
-  Keychain. It recognises a first launch by two markers kept in the app's own
+  Keychain. It recognises a first launch by markers kept in the app's own
   folder, which iOS does remove with the app. **Seen on a phone:** with the
   clean-up, a reinstall opens empty.
 
@@ -205,7 +205,7 @@ that code does, and you cannot yet read it. Adding it is on the roadmap.
 ## 9. What we do not know
 
 - Whether iCloud Backup leaves the records out (section 4).
-- What a restore of a backup to another phone produces.
+- What a restore of a backup to another phone produces (section 4).
 - What the widget draws after a restart, before the phone is first unlocked.
 - What makes iOS list a "Mobile Data" switch for the app (section 1).
 - Whether the App Store binary matches this source. There is no reproducible
